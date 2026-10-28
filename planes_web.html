@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Planes</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec;
+    --hover: #f2f4f7; --accent: #2563eb; --climb: #16a34a; --descend: #d97706; --cruise: #2563eb;
+    --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1117; --panel: #161b22; --text: #e6edf3; --muted: #8b949e; --line: #262c36;
+      --hover: #1f2630; --accent: #60a5fa; --climb: #4ade80; --descend: #fbbf24; --cruise: #60a5fa;
+      --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .live { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--climb); }
+  .live.ok .dot { animation: pulse 1.6s infinite; }
+  .live.err .dot { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .stats { display: flex; gap: 20px; margin-left: auto; flex-wrap: wrap; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #map { flex: 1; min-height: 300px; background: var(--bg); }
+  aside {
+    width: 380px; display: flex; flex-direction: column; min-height: 0;
+    background: var(--panel); border-left: 1px solid var(--line);
+  }
+  .tools { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  input[type=search] {
+    width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: inherit;
+  }
+  .sources { color: var(--muted); font-size: 12px; }
+  .sources .bad { color: var(--bad); }
+  .error { color: var(--bad); font-size: 12px; }
+  .list { overflow-y: auto; flex: 1; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th {
+    position: sticky; top: 0; background: var(--panel); text-align: left; font-weight: 600;
+    color: var(--muted); font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+    cursor: pointer; user-select: none; white-space: nowrap;
+  }
+  th.num, td.num { text-align: right; }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--hover); }
+  tbody tr.sel { background: var(--hover); box-shadow: inset 3px 0 var(--accent); }
+  .flight { font-weight: 600; }
+  .type { color: var(--muted); font-size: 12px; }
+  td .type { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+  .grid .wide { grid-column: 1 / -1; }
+  .st-climb { color: var(--climb); } .st-descend { color: var(--descend); } .st-cruise { color: var(--cruise); }
+  .empty { padding: 24px; text-align: center; color: var(--muted); }
+  .card { border-top: 1px solid var(--line); padding: 12px 16px; display: none; }
+  .alerts { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .alerts h3 { margin: 0; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .btn {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 12px;
+    padding: 6px 10px; border-radius: 8px; cursor: pointer;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn.on { border-color: var(--accent); color: var(--accent); }
+  select.btn { padding: 5px 6px; }
+  .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .switch input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .picking .leaflet-container, #map.picking { cursor: crosshair; }
+  .home-icon svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
+  #toasts { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2000;
+    display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100% - 32px)); }
+  .toast {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+    border-radius: 10px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.25); cursor: pointer;
+    animation: slidein .25s ease-out;
+  }
+  .toast b { display: block; }
+  .toast span { color: var(--muted); font-size: 12px; }
+  @keyframes slidein { from { opacity: 0; transform: translateY(10px); } }
+  .card.show { display: block; }
+  .card h2 { margin: 0 0 8px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+  .card button { border: 0; background: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+  .grid div span { display: block; color: var(--muted); font-size: 12px; }
+  .grid div b { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .plane-icon svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); transition: transform .3s; }
+  .plane-label {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    box-shadow: none; font-size: 11px; font-weight: 600; padding: 1px 5px;
+  }
+  .plane-label::before { display: none; }
+  .airport-icon svg { display: block; }
+  .airport-label {
+    background: none; border: 0; box-shadow: none; padding: 0; color: var(--text);
+    font-size: 10px; font-weight: 700; letter-spacing: .03em; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
+  }
+  .airport-label::before { display: none; }
+  .leaflet-container { font: inherit; }
+  @media (prefers-color-scheme: dark) {
+    /* OpenStreetMap has no dark style, so darken its tiles */
+    .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.6); }
+  }
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    #map { flex: none; height: 55vh; }
+    aside { width: 100%; border-left: 0; border-top: 1px solid var(--line); flex: 1; }
+    .stats { margin-left: 0; gap: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">✈ Live planes</h1>
+  <span class="live" id="live"><span class="dot"></span><span id="liveText">Connecting…</span></span>
+  <div class="stats">
+    <div class="stat"><b id="sCount">–</b><span id="sCountLabel">above the country</span></div>
+    <div class="stat"><b id="sNearby">–</b><span>nearby</span></div>
+    <div class="stat"><b id="sClimb" class="st-climb">–</b><span>climbing</span></div>
+    <div class="stat"><b id="sDescend" class="st-descend">–</b><span>descending</span></div>
+  </div>
+</header>
+<main>
+  <div id="map"></div>
+  <aside>
+    <div class="tools">
+      <input type="search" id="search" placeholder="Search flight, airline or aircraft type…">
+      <div class="sources" id="sources"></div>
+      <div class="error" id="error"></div>
+    </div>
+    <div class="alerts">
+      <h3><span>🔔 Planes near me</span>
+        <label class="switch"><input type="checkbox" id="alertOn"> Alerts</label></h3>
+      <div class="row">
+        <button class="btn" id="pickBtn">📍 Pick on map</button>
+        <button class="btn" id="gpsBtn">Use my location</button>
+        <select class="btn" id="radius" title="Alert distance">
+          <option value="5">5 km</option><option value="10" selected>10 km</option>
+          <option value="20">20 km</option><option value="50">50 km</option>
+        </select>
+      </div>
+      <div class="hint" id="alertHint">Choose your location to get a notification when a plane comes close.</div>
+    </div>
+    <div class="list">
+      <table>
+        <thead><tr>
+          <th data-key="Flight">Flight</th>
+          <th data-key="Altitude (m)" class="num">Alt (m) ▾</th>
+          <th data-key="Speed (km/h)" class="num">km/h</th>
+          <th data-key="Status">Status</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden>No planes right now</div>
+    </div>
+    <div class="card" id="card"></div>
+  </aside>
+</main>
+<div id="toasts"></div>
+<script>
+const STATUS = {
+  "↑": { cls: "climb", label: "Climbing", var: "--climb" },
+  "↓": { cls: "descend", label: "Descending", var: "--descend" },
+  "→": { cls: "cruise", label: "Cruising", var: "--cruise" },
+};
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const statusOf = p => STATUS[(p.Status || "→")[0]] || STATUS["→"];
+
+// Map
+const map = L.map("map", { zoomControl: true }).setView([30, 10], 4);
+let border = null;   // country outline, drawn on the first answer from the server
+function setCountry(d) {
+  if (border) return;
+  document.title = `${d.country} Live Planes`;
+  document.getElementById("title").textContent = `✈ Live planes above ${d.country}`;
+  document.getElementById("sCountLabel").textContent = `above ${d.country}`;
+  map.setView(d.center, d.zoom);
+  for (const a of d.airports || []) drawAirport(a);
+  border = L.polygon(d.outline.map(([lon, lat]) => [lat, lon]), {
+    color: css("--accent"), weight: 2, opacity: .7, fill: false, dashArray: "6 6", interactive: false,
+  }).addTo(map);
+}
+const dark = matchMedia("(prefers-color-scheme: dark)");
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(map);
+dark.addEventListener("change", render);
+
+function drawAirport(a) {
+  const big = a.Size === "large", size = big ? 16 : 12;
+  const icon = L.divIcon({
+    className: "airport-icon", iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+    html: `<svg width="${size}" height="${size}" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="${css("--panel")}"
+      stroke="${css("--text")}" stroke-width="1.5"/><path d="M8 3.5v9M3.5 8h9" stroke="${css("--text")}" stroke-width="1.5"/></svg>`,
+  });
+  const code = a.IATA || a.ICAO;
+  L.marker([a.Latitude, a.Longitude], { icon, zIndexOffset: -1000, keyboard: false }).addTo(map)
+    .bindTooltip(code, { permanent: true, direction: "bottom", offset: [0, 4], className: "airport-label" })
+    .bindPopup(`<b>${esc(a.Name)}</b><br>${esc([a.IATA, a.ICAO].filter(Boolean).join(" · "))} · ${esc(a.Country)}`);
+}
+
+function planeIcon(p, selected) {
+  const color = css(statusOf(p).var);
+  const size = selected ? 34 : 26;
+  const svg = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="transform: rotate(${p.Heading || 0}deg)">
+    <path fill="${color}" stroke="${selected ? css("--text") : "rgba(0,0,0,.45)"}" stroke-width="${selected ? 1.2 : .6}"
+      d="M12 2c.8 0 1.3.9 1.3 2v5.2l8 4.6v2l-8-2.4v4.9l2.4 1.8v1.6L12 20.8l-3.7.9v-1.6l2.4-1.8v-4.9l-8 2.4v-2l8-4.6V4c0-1.1.5-2 1.3-2z"/></svg>`;
+  return L.divIcon({ className: "plane-icon", html: svg, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+}
+
+// State
+let planes = [], data = null, clockOffset = 0, selected = null;
+let sortKey = "Altitude (m)", sortDir = -1;
+const markers = new Map();
+
+// Move a plane forward from its last known position using speed + heading
+function positionNow(p) {
+  if (!data?.updated || p.Heading == null) return [p.Latitude, p.Longitude];
+  const age = Math.min(Date.now() / 1000 + clockOffset - data.updated, 30);
+  const distKm = p["Speed (km/h)"] * age / 3600;
+  const h = p.Heading * Math.PI / 180;
+  const lat = p.Latitude + distKm * Math.cos(h) / 111.32;
+  const lon = p.Longitude + distKm * Math.sin(h) / (111.32 * Math.cos(lat * Math.PI / 180));
+  return [lat, lon];
+}
+
+function animate() {
+  for (const p of planes) markers.get(p.Flight)?.setLatLng(positionNow(p));
+  if (selected) updateCard();
+  updateLiveText();
+  requestAnimationFrame(animate);
+}
+
+function render() {
+  // Markers
+  const seen = new Set();
+  for (const p of planes) {
+    seen.add(p.Flight);
+    const isSel = p.Flight === selected;
+    let m = markers.get(p.Flight);
+    if (!m) {
+      m = L.marker(positionNow(p)).addTo(map).on("click", () => select(p.Flight, false));
+      m.bindTooltip("", { permanent: true, direction: "right", offset: [12, 0], className: "plane-label" });
+      markers.set(p.Flight, m);
+    }
+    m.setIcon(planeIcon(p, isSel));
+    m.setTooltipContent(esc(p.Flight));
+    m.setZIndexOffset(isSel ? 1000 : 0);
+  }
+  for (const [f, m] of markers) if (!seen.has(f)) { m.remove(); markers.delete(f); }
+
+  // Table
+  const q = document.getElementById("search").value.trim().toLowerCase();
+  const rows = planes
+    .filter(p => !q || [p.Flight, p.Airline, p.Aircraft].some(v => (v || "").toLowerCase().includes(q)))
+    .sort((a, b) => {
+      const x = a[sortKey], y = b[sortKey];
+      return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * sortDir;
+    });
+  document.getElementById("rows").innerHTML = rows.map(p => {
+    const st = statusOf(p);
+    return `<tr data-flight="${esc(p.Flight)}" class="${p.Flight === selected ? "sel" : ""}">
+      <td><div class="flight">${esc(p.Flight)}</div><div class="type" title="${esc(p.Airline || "")}">${esc([p.Airline, p.Aircraft].filter(Boolean).join(" · ") || "—")}</div></td>
+      <td class="num">${p["Altitude (m)"].toLocaleString()}</td>
+      <td class="num">${p["Speed (km/h)"]}</td>
+      <td class="st-${st.cls}">${p.Status[0]} ${st.label}</td></tr>`;
+  }).join("");
+  document.getElementById("empty").hidden = rows.length > 0;
+
+  // Stats
+  document.getElementById("sCount").textContent = planes.length;
+  document.getElementById("sNearby").textContent = data?.received ?? "–";
+  document.getElementById("sClimb").textContent = planes.filter(p => p.Status[0] === "↑").length;
+  document.getElementById("sDescend").textContent = planes.filter(p => p.Status[0] === "↓").length;
+  document.getElementById("sources").innerHTML = data ? "Sources: " + Object.entries(data.counts)
+    .map(([n, c]) => typeof c === "number" ? `${esc(n)} ${c}` : `<span class="bad">${esc(n)} ✕ ${esc(c)}</span>`).join(" · ") : "";
+  document.getElementById("error").textContent = data?.error && data.error !== "Loading..." ? data.error : "";
+  if (selected) updateCard();
+}
+
+function select(flight, pan = true) {
+  selected = selected === flight ? null : flight;
+  const p = planes.find(p => p.Flight === selected);
+  if (p && pan) map.flyTo(positionNow(p), Math.max(map.getZoom(), 8), { duration: .8 });
+  if (p) document.querySelector(`tr[data-flight="${CSS.escape(flight)}"]`)?.scrollIntoView({ block: "nearest" });
+  render();
+}
+
+function updateCard() {
+  const card = document.getElementById("card");
+  const p = planes.find(p => p.Flight === selected);
+  if (!p) { card.classList.remove("show"); return; }
+  const [lat, lon] = positionNow(p);
+  const st = statusOf(p);
+  card.classList.add("show");
+  card.innerHTML = `<h2><span>${esc(p.Flight)} <span class="type">${esc(p.Aircraft || "")}</span></span>
+      <button title="Close" onclick="select(null)">×</button></h2>
+    <div class="grid">
+      <div class="wide"><span>Airline</span><b>${esc(p.Airline || "Private or unknown")}</b></div>
+      <div><span>Altitude</span><b>${p["Altitude (m)"].toLocaleString()} m</b></div>
+      <div><span>Speed</span><b>${p["Speed (km/h)"]} km/h</b></div>
+      <div><span>Status</span><b class="st-${st.cls}">${p.Status[0]} ${st.label}</b></div>
+      <div><span>Heading</span><b>${p.Heading != null ? Math.round(p.Heading) + "°" : "—"}</b></div>
+      <div><span>Position</span><b>${lat.toFixed(3)}, ${lon.toFixed(3)}</b></div>
+      <div><span>Signal age</span><b>${p["Seen (s ago)"].toFixed(1)} s</b></div>
+    </div>`;
+}
+
+function updateLiveText() {
+  const el = document.getElementById("live");
+  if (!data?.updated) return;
+  const ago = Math.max(0, Math.round(Date.now() / 1000 + clockOffset - data.updated));
+  const stale = ago > (data.refresh || 3) * 4;
+  el.className = "live " + (stale || data.error ? "err" : "ok");
+  document.getElementById("liveText").textContent = stale ? `No update for ${ago}s` : `Live · updated ${ago}s ago`;
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/planes", { cache: "no-store" });
+    data = await res.json();
+    clockOffset = data.server_time - Date.now() / 1000;
+    setCountry(data);
+    planes = data.planes;
+    render();
+    checkNearby();
+  } catch {
+    document.getElementById("live").className = "live err";
+    document.getElementById("liveText").textContent = "Server not reachable";
+  }
+  setTimeout(poll, ((data?.refresh) || 3) * 1000);
+}
+
+// Events
+document.getElementById("rows").addEventListener("click", e => {
+  const tr = e.target.closest("tr");
+  if (tr) select(tr.dataset.flight);
+});
+document.getElementById("search").addEventListener("input", render);
+document.querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+  const key = th.dataset.key;
+  sortDir = key === sortKey ? -sortDir : (typeof planes[0]?.[key] === "number" ? -1 : 1);
+  sortKey = key;
+  document.querySelectorAll("th").forEach(h => h.textContent = h.textContent.replace(/ [▾▴]$/, ""));
+  th.textContent += sortDir < 0 ? " ▾" : " ▴";
+  render();
+}));
+
+// Alerts when a plane comes close to my location
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+let home = store.get("home");          // { lat, lon, radius (km), on }
+const inside = new Set();              // planes inside the circle at the last check
+const lastAlert = new Map();           // flight -> time of its last alert (no repeat for 10 minutes)
+const homeLayer = L.layerGroup().addTo(map);
+
+function distanceKm([lat1, lon1], [lat2, lon2]) {
+  const r = Math.PI / 180, a = Math.sin((lat2 - lat1) * r / 2) ** 2 +
+    Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lon2 - lon1) * r / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(a));
+}
+
+function drawHome() {
+  homeLayer.clearLayers();
+  document.getElementById("alertOn").checked = !!home?.on;
+  if (!home) return;
+  document.getElementById("radius").value = home.radius;
+  L.circle([home.lat, home.lon], {
+    radius: home.radius * 1000, color: css("--accent"), weight: 1.5, fillOpacity: home.on ? .08 : .03,
+    dashArray: home.on ? null : "4 4", interactive: false,
+  }).addTo(homeLayer);
+  L.marker([home.lat, home.lon], {
+    zIndexOffset: -500, keyboard: false, icon: L.divIcon({
+      className: "home-icon", iconSize: [22, 22], iconAnchor: [11, 21],
+      html: `<svg width="22" height="22" viewBox="0 0 24 24"><path fill="${css("--accent")}" stroke="#fff" stroke-width="1.5"
+        d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7z"/><circle cx="12" cy="9" r="2.5" fill="#fff"/></svg>`,
+    }),
+  }).bindTooltip("My location").addTo(homeLayer);
+}
+
+function setHome(lat, lon) {
+  home = { lat, lon, radius: +document.getElementById("radius").value, on: home?.on ?? false };
+  inside.clear();
+  store.set("home", home);
+  drawHome();
+  checkNearby();
+}
+
+function updateHint(count) {
+  const el = document.getElementById("alertHint");
+  if (!home) return;
+  const where = `${home.radius} km around ${home.lat.toFixed(3)}, ${home.lon.toFixed(3)}`;
+  el.textContent = home.on ? `Watching ${where} · ${count} plane${count === 1 ? "" : "s"} inside now`
+                           : `Location set (${where}). Turn on Alerts to get notified.`;
+}
+
+function checkNearby() {
+  if (!home) return;
+  const now = Date.now(), here = [home.lat, home.lon];
+  const current = new Set();
+  for (const p of planes) {
+    const km = distanceKm(positionNow(p), here);
+    if (km > home.radius) continue;
+    current.add(p.Flight);
+    // Alert only when the plane enters the circle (and not twice in 10 minutes)
+    if (home.on && !inside.has(p.Flight) && now - (lastAlert.get(p.Flight) || 0) > 600000) {
+      lastAlert.set(p.Flight, now);
+      alertPlane(p, km);
+    }
+  }
+  inside.clear();
+  current.forEach(f => inside.add(f));
+  updateHint(current.size);
+}
+
+function alertPlane(p, km) {
+  const title = `✈ ${p.Flight} is ${km.toFixed(1)} km from you`;
+  const body = [p.Airline, p.Aircraft].filter(Boolean).join(" · ") +
+    `${p.Airline || p.Aircraft ? " — " : ""}${p["Altitude (m)"].toLocaleString()} m, ${p["Speed (km/h)"]} km/h, ${statusOf(p).label.toLowerCase()}`;
+  // Desktop notification (works while this tab is open, even in the background)
+  if ("Notification" in window && Notification.permission === "granted") {
+    const n = new Notification(title, { body, tag: p.Flight });
+    n.onclick = () => { window.focus(); if (selected !== p.Flight) select(p.Flight); n.close(); };
+  }
+  // Message on the page + short sound
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.innerHTML = `<b>${esc(title)}</b><span>${esc(body)}</span>`;
+  t.onclick = () => { if (selected !== p.Flight) select(p.Flight); t.remove(); };
+  document.getElementById("toasts").append(t);
+  setTimeout(() => t.remove(), 8000);
+  beep();
+}
+
+let audio;
+function beep() {
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(.15, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .4);
+    o.connect(g).connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + .4);
+  } catch {}
+}
+
+document.getElementById("pickBtn").addEventListener("click", () => {
+  const btn = document.getElementById("pickBtn"), m = document.getElementById("map");
+  btn.classList.add("on");
+  m.classList.add("picking");
+  document.getElementById("alertHint").textContent = "Click on the map to set your location…";
+  map.once("click", e => {
+    btn.classList.remove("on");
+    m.classList.remove("picking");
+    setHome(e.latlng.lat, e.latlng.lng);
+  });
+});
+document.getElementById("gpsBtn").addEventListener("click", () => {
+  const hint = document.getElementById("alertHint");
+  if (!navigator.geolocation) { hint.textContent = "This browser cannot give your location."; return; }
+  hint.textContent = "Finding your location…";
+  navigator.geolocation.getCurrentPosition(
+    pos => { setHome(pos.coords.latitude, pos.coords.longitude); map.setView([home.lat, home.lon], 9); },
+    () => { hint.textContent = "Location not allowed. Use “Pick on map” instead."; },
+    { enableHighAccuracy: true, timeout: 15000 });
+});
+document.getElementById("radius").addEventListener("change", e => {
+  if (!home) return;
+  home.radius = +e.target.value;
+  store.set("home", home);
+  drawHome();
+  checkNearby();
+});
+document.getElementById("alertOn").addEventListener("change", async e => {
+  if (!home) {
+    e.target.checked = false;
+    document.getElementById("alertHint").textContent = "First choose your location (pick on map or use my location).";
+    return;
+  }
+  if (e.target.checked && "Notification" in window && Notification.permission === "default") {
+    await Notification.requestPermission();
+  }
+  if (e.target.checked && "Notification" in window && Notification.permission === "denied") {
+    document.getElementById("alertHint").textContent =
+      "Notifications are blocked for this site, so alerts will only show on the page.";
+  }
+  home.on = e.target.checked;
+  inside.clear();   // planes already close get announced once when alerts are turned on
+  store.set("home", home);
+  drawHome();
+  checkNearby();
+  beep();
+});
+
+drawHome();
+poll();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
