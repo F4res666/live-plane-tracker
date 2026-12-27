@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+planes_live.csv
+.DS_Store
